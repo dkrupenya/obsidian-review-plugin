@@ -1,0 +1,10 @@
+{
+	"id": "markdown-review-comments",
+	"name": "Markdown Review Comments",
+	"version": "0.1.0",
+	"minAppVersion": "1.5.0",
+	"description": "Leave inline review comments on selections in your markdown notes.",
+	"author": "dkrupenya",
+	"authorUrl": "",
+	"isDesktopOnly": true
+}

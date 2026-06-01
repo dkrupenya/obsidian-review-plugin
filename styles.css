@@ -1,0 +1,29 @@
+/* Markdown Review Comments — styles */
+
+:root {
+	--mrc-highlight-color: #fff3a3;
+}
+
+.mrc-comment-modal .mrc-selection-preview {
+	margin: 0 0 0.75em 0;
+	padding: 0.5em 0.75em;
+	background: var(--background-secondary);
+	border-left: 3px solid var(--text-faint);
+	font-style: italic;
+	color: var(--text-muted);
+	max-height: 6em;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: pre-wrap;
+}
+
+.mrc-comment-modal .mrc-comment-textarea {
+	width: 100%;
+	min-height: 6em;
+	resize: vertical;
+	font-family: inherit;
+}
+
+.mrc-comment-modal .mrc-modal-buttons {
+	margin-top: 0.5em;
+}
