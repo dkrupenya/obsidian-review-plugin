@@ -85,8 +85,17 @@ function parseOpeningTag(source: string, start: number): ParsedTag | null {
 	return null;
 }
 
-export function findComments(source: string): Comment[] {
-	const results: Comment[] = [];
+interface SpanLocation {
+	from: number;
+	to: number;
+	innerFrom: number;
+	innerTo: number;
+	innerRaw: string;
+	attrs: Record<string, string>;
+}
+
+function findAllSpans(source: string): SpanLocation[] {
+	const results: SpanLocation[] = [];
 	OPEN_SPAN.lastIndex = 0;
 	let match: RegExpExecArray | null;
 
@@ -121,32 +130,53 @@ export function findComments(source: string): Comment[] {
 		const innerTo = closeMatch.index;
 		const innerRaw = source.slice(innerFrom, innerTo);
 
-		if (innerRaw.trim().length === 0) {
-			// Empty / whitespace-only inner is treated as malformed.
-			OPEN_SPAN.lastIndex = closeMatch.index + closeMatch[0].length;
-			continue;
-		}
-
-		const id = "data-comment-id" in attrs ? attrs["data-comment-id"] : undefined;
-		const extraAttrs: Record<string, string> = {};
-		for (const [k, v] of Object.entries(attrs)) {
-			if (k === "class" || k === "data-comment" || k === "data-comment-id") continue;
-			extraAttrs[k] = v;
-		}
-
 		results.push({
 			from: tagStart,
 			to: closeMatch.index + closeMatch[0].length,
 			innerFrom,
 			innerTo,
-			text: unescapeInner(innerRaw),
-			comment: unescapeAttr(attrs["data-comment"]),
-			id,
-			extraAttrs,
+			innerRaw,
+			attrs,
 		});
 
 		OPEN_SPAN.lastIndex = closeMatch.index + closeMatch[0].length;
 	}
 
 	return results;
+}
+
+export function findComments(source: string): Comment[] {
+	const results: Comment[] = [];
+	for (const s of findAllSpans(source)) {
+		if (s.innerRaw.trim().length === 0) continue;
+		const id = "data-comment-id" in s.attrs ? s.attrs["data-comment-id"] : undefined;
+		const extraAttrs: Record<string, string> = {};
+		for (const [k, v] of Object.entries(s.attrs)) {
+			if (k === "class" || k === "data-comment" || k === "data-comment-id") continue;
+			extraAttrs[k] = v;
+		}
+		results.push({
+			from: s.from,
+			to: s.to,
+			innerFrom: s.innerFrom,
+			innerTo: s.innerTo,
+			text: unescapeInner(s.innerRaw),
+			comment: unescapeAttr(s.attrs["data-comment"]),
+			id,
+			extraAttrs,
+		});
+	}
+	return results;
+}
+
+/**
+ * Find well-formed mrc-comment spans whose inner text is empty or whitespace.
+ * These are eligible for stripping (PRD §7 / T4.4).
+ */
+export function findEmptyCommentSpans(
+	source: string,
+): { from: number; to: number }[] {
+	return findAllSpans(source)
+		.filter((s) => s.innerRaw.trim().length === 0)
+		.map((s) => ({ from: s.from, to: s.to }));
 }
