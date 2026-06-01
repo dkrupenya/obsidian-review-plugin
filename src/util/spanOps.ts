@@ -2,7 +2,7 @@
  * Build / replace / remove mrc-comment spans. See PRD §10.2 for the canonical form.
  */
 
-import type { Comment } from "../parser";
+import { findComments, type Comment } from "../parser";
 import { escapeAttr, escapeInner } from "./escape";
 
 export interface BuildSpanOpts {
@@ -62,4 +62,25 @@ export function replaceComment(
 export function removeComment(source: string, target: Comment): string {
 	const innerSource = source.slice(target.innerFrom, target.innerTo);
 	return source.slice(0, target.from) + innerSource + source.slice(target.to);
+}
+
+/**
+ * Strip every well-formed mrc-comment span from the source, leaving the inner
+ * text in place. Performs a single left-to-right pass over the parsed comments.
+ */
+export function removeAllComments(source: string): {
+	output: string;
+	count: number;
+} {
+	const comments = findComments(source);
+	if (comments.length === 0) return { output: source, count: 0 };
+	let out = "";
+	let cursor = 0;
+	for (const c of comments) {
+		out += source.slice(cursor, c.from);
+		out += source.slice(c.innerFrom, c.innerTo);
+		cursor = c.to;
+	}
+	out += source.slice(cursor);
+	return { output: out, count: comments.length };
 }

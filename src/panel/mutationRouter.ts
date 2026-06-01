@@ -14,7 +14,7 @@ export interface MutationResult {
 	undoable: boolean;
 }
 
-function findOpenView(app: App, file: TFile): MarkdownView | null {
+export function findOpenView(app: App, file: TFile): MarkdownView | null {
 	const leaves: WorkspaceLeaf[] = app.workspace.getLeavesOfType("markdown");
 	const active = app.workspace.getActiveViewOfType(MarkdownView);
 	if (active && active.file?.path === file.path) return active;

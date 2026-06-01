@@ -1,5 +1,10 @@
 import { describe, it, expect } from "vitest";
-import { buildSpan, replaceComment, removeComment } from "./spanOps";
+import {
+	buildSpan,
+	removeAllComments,
+	removeComment,
+	replaceComment,
+} from "./spanOps";
 import { findComments } from "../parser";
 
 describe("buildSpan", () => {
@@ -72,5 +77,36 @@ describe("removeComment", () => {
 		// removeComment leaves the inner source bytes alone: `2 &lt; 3`.
 		// Renderers will turn &lt; back into <.
 		expect(removeComment(src, c)).toBe("2 &lt; 3");
+	});
+});
+
+describe("removeAllComments", () => {
+	it("returns the source unchanged when there are no comments", () => {
+		const src = "no comments here";
+		expect(removeAllComments(src)).toEqual({ output: src, count: 0 });
+	});
+
+	it("strips every well-formed span and preserves surrounding text", () => {
+		const src =
+			'Hello <span class="mrc-comment" data-comment="x">there</span>, ' +
+			'this <span class="mrc-comment" data-comment="y">is</span> a test.';
+		const { output, count } = removeAllComments(src);
+		expect(count).toBe(2);
+		expect(output).toBe("Hello there, this is a test.");
+	});
+
+	it("preserves inner source bytes verbatim (escaped entities intact)", () => {
+		const src = '<span class="mrc-comment" data-comment="c">2 &lt; 3</span>';
+		expect(removeAllComments(src).output).toBe("2 &lt; 3");
+	});
+
+	it("leaves malformed spans alone", () => {
+		const src =
+			'before <span class="mrc-comment" data-comment="ok">keep</span> ' +
+			"and <span class='mrc-comment' data-comment='nope'>skipped</span>";
+		const { output, count } = removeAllComments(src);
+		expect(count).toBe(1);
+		expect(output).toContain("before keep and");
+		expect(output).toContain("<span class='mrc-comment'");
 	});
 });

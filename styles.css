@@ -74,6 +74,14 @@
 	margin-top: 0.5em;
 }
 
+/* --- Confirm modal ----------------------------------------------------- */
+
+.mrc-confirm-modal .mrc-confirm-warning {
+	color: var(--text-warning);
+	font-size: 0.9em;
+	margin-top: 0.5em;
+}
+
 /* --- Side panel -------------------------------------------------------- */
 
 .mrc-panel-root {

@@ -10,8 +10,14 @@ import { EditorView } from "@codemirror/view";
 
 import { findComments, findEmptyCommentSpans } from "./parser";
 import { validateSelection } from "./util/selection";
-import { buildSpan, removeComment, replaceComment } from "./util/spanOps";
+import {
+	buildSpan,
+	removeAllComments,
+	removeComment,
+	replaceComment,
+} from "./util/spanOps";
 import { CommentModal } from "./modal";
+import { ConfirmRemoveAllModal } from "./confirmRemoveAllModal";
 import {
 	DEFAULT_SETTINGS,
 	MrcSettings,
@@ -22,7 +28,7 @@ import {
 	CommentsPanelView,
 } from "./panel/view";
 import { keyOf, resolve, type LookupKey } from "./panel/lookup";
-import { applyMutation } from "./panel/mutationRouter";
+import { applyMutation, findOpenView } from "./panel/mutationRouter";
 import { readingModePostProcessor } from "./editor/readingMode";
 import {
 	flashField,
@@ -62,6 +68,18 @@ export default class MarkdownReviewCommentsPlugin extends Plugin {
 			id: "toggle-comments-panel",
 			name: "Toggle comments side panel",
 			callback: () => this.toggleSidePanel(),
+		});
+
+		this.addCommand({
+			id: "remove-all-comments",
+			name: "Remove all comments in current note",
+			checkCallback: (checking) => {
+				const file = this.app.workspace.getActiveFile();
+				if (!file || file.extension !== "md") return false;
+				if (checking) return true;
+				void this.handleRemoveAllComments(file);
+				return true;
+			},
 		});
 
 		this.registerEvent(
@@ -179,6 +197,23 @@ export default class MarkdownReviewCommentsPlugin extends Plugin {
 						this.getPanelView()?.flashOnNextRender(key);
 					}
 				}
+			},
+		}).open();
+	}
+
+	private async handleRemoveAllComments(file: TFile): Promise<void> {
+		const source = await this.app.vault.read(file);
+		const count = findComments(source).length;
+		if (count === 0) {
+			new Notice("No comments to remove in this note.");
+			return;
+		}
+		const notUndoable = findOpenView(this.app, file) === null;
+		new ConfirmRemoveAllModal(this.app, {
+			count,
+			notUndoable,
+			onConfirm: () => {
+				void applyMutation(this.app, file, (src) => removeAllComments(src).output);
 			},
 		}).open();
 	}
