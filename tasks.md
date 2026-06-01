@@ -93,23 +93,23 @@ Ordered so each phase produces something runnable. Each task lists its **deliver
 - **Notes:** AC-11.
 
 ### T3.4 — Click-to-scroll with view-state fallbacks
-- **Deliverable:** `navigateToComment(file, comment)` helper that:
+- **Deliverable:** `navigateToComment(file, lookupKey)` helper. Before navigating, calls the resolver from T3.10 to convert the card's lookup key to a current range. If resolved:
   1. If a markdown editor view of `file` is the active view → scroll/select the span in place, flash highlight.
   2. Else if the file is open in another tab → focus that tab, then scroll/flash.
   3. Else open the file in a new tab (live preview), then scroll/flash.
   4. If the active view is reading mode → scroll within reading mode, no view switch.
-- **Deps:** T3.3, plus a `flashRange(view, from, to)` helper (CSS class added then removed after ~600ms).
-- **Notes:** AC-13.
+- **Deps:** T3.3, T3.10, plus a `flashRange(view, from, to)` helper (CSS class added then removed after ~600ms).
+- **Notes:** AC-13, AC-27.
 
 ### T3.5 — Edit flow from card
-- **Deliverable:** Edit icon opens `CommentModal` pre-filled; submit calls `replaceComment` (T1.3) and writes back via the vault API (`vault.modify`), so it works even if no editor view is open. Any open view of the file updates automatically.
-- **Deps:** T2.1, T1.3, T3.3.
-- **Notes:** AC-15. Preserve any existing `data-comment-id` and other extra attributes.
+- **Deliverable:** Edit icon opens `CommentModal` pre-filled; submit re-resolves the lookup key (T3.10), then applies `replaceComment` (T1.3) via the mutation router (T3.11). Preserves existing `data-comment-id` and other extra attributes.
+- **Deps:** T2.1, T1.3, T3.3, T3.10, T3.11.
+- **Notes:** AC-15, AC-27.
 
 ### T3.6 — Delete flow from card
-- **Deliverable:** Delete icon calls `removeComment` (T1.3) and writes back via the vault API. No confirmation. Verify Cmd/Ctrl+Z restores when a markdown editor for the file is focused.
-- **Deps:** T1.3, T3.3.
-- **Notes:** AC-16.
+- **Deliverable:** Delete icon re-resolves the lookup key (T3.10), then applies `removeComment` (T1.3) via the mutation router (T3.11). No confirmation. Verify Cmd/Ctrl+Z restores when a markdown editor for the file is open (editor-mediated path). When no editor is open, the delete is persisted but not undoable — covered explicitly in QA (AC-16).
+- **Deps:** T1.3, T3.3, T3.10, T3.11.
+- **Notes:** AC-16, AC-27.
 
 ### T3.7 — Long-content expander
 - **Deliverable:** CSS-based 3-line clamp on both quoted preview and comment body; *Show more* / *Show less* toggle button visible only when content overflows. Per-card state, not persisted.
@@ -121,9 +121,25 @@ Ordered so each phase produces something runnable. Each task lists its **deliver
 - **Deps:** T2.2, T3.3. Requires a small event bus or direct call from the command into the panel view.
 
 ### T3.9 — Stability across nearby edits
-- **Deliverable:** Verify that typing characters outside any existing comment (but on the same line / nearby) does not break the panel's identification of the comment. The panel reparses on every `modify` event and re-binds positions; this should "just work" if T1.2 is correct, but covered explicitly for AC-12.
-- **Deps:** T3.4.
+- **Deliverable:** Verify that typing characters outside any existing comment (but on the same line / nearby) does not break the panel's identification of the comment. The panel reparses on every `modify` event and re-binds via the lookup key (T3.10).
+- **Deps:** T3.4, T3.10.
 - **Notes:** AC-12.
+
+### T3.10 — Lookup key + re-resolution
+- **Deliverable:** `src/panel/lookup.ts` exporting:
+  - `keyOf(parsed: Comment[], index: number): LookupKey` — produces `{ innerText, commentText, occurrence }` where `occurrence` is the 0-based index among comments sharing the same `(innerText, commentText)` in document order at render time.
+  - `resolve(currentSource: string, key: LookupKey): Comment | null` — reparses `currentSource`, finds matches by `(innerText, commentText)`, returns the `occurrence`-th one or `null` if not enough matches.
+  - On `null`, the calling code (T3.4 / T3.5 / T3.6) aborts and shows the *"This comment has changed; refreshing the panel."* notice, then triggers a panel re-render.
+- **Deps:** T1.2.
+- **Notes:** AC-12, AC-27. Cards in the panel store the `LookupKey`, not raw `from/to` ranges. Per PRD §7 "Identical duplicate comments and stale ranges".
+
+### T3.11 — Mutation router (editor-mediated vs vault-write)
+- **Deliverable:** `src/panel/mutationRouter.ts` exporting `applyMutation(file, mutator: (source: string) => string, opts?: { txnLabel?: string }): Promise<{ undoable: boolean }>`. Behavior:
+  - If any workspace leaf shows `file` in a markdown view, apply the change as a single `editor.transaction` on that view's CodeMirror state. Returns `{ undoable: true }`.
+  - Otherwise call `vault.modify(file, mutator(currentContents))`. Returns `{ undoable: false }`.
+  - Used by T3.5, T3.6, and T7.1 to centralise the routing logic from PRD §4.7.
+- **Deps:** T1.3.
+- **Notes:** AC-16, AC-19. If multiple leaves show the file, prefer the active one; otherwise pick the first.
 
 ---
 
@@ -160,7 +176,7 @@ Ordered so each phase produces something runnable. Each task lists its **deliver
 - **Deps:** T0.1.
 
 ### T5.2 — Whisper API client
-- **Deliverable:** Function `transcribe(blob, opts: { apiKey, baseUrl, model, languageHint? }): Promise<string>`. POSTs `multipart/form-data` to `${baseUrl.replace(/\/$/, '')}/audio/transcriptions` (PRD §4.3). Surfaces typed errors (`NoApiKey`, `NetworkError`, `ApiError`).
+- **Deliverable:** Function `transcribe(blob, opts: { apiKey, endpointUrl, model, languageHint? }): Promise<string>`. POSTs `multipart/form-data` to `endpointUrl.replace(/\/$/, '')` verbatim (PRD §4.3 / §5). Surfaces typed errors (`NoApiKey`, `NetworkError`, `ApiError`).
 - **Deps:** T0.1.
 
 ### T5.3 — Mic button in modal
@@ -173,7 +189,7 @@ Ordered so each phase produces something runnable. Each task lists its **deliver
 ## Phase 6 — Settings
 
 ### T6.1 — Settings types + persistence
-- **Deliverable:** `src/settings.ts` defining `MrcSettings` (API key, model, language hint, base URL, highlight color), default values, `loadData`/`saveData` integration in `main.ts`.
+- **Deliverable:** `src/settings.ts` defining `MrcSettings` (API key, model, language hint, **transcription endpoint URL** with default `https://api.openai.com/v1/audio/transcriptions`, highlight color), default values, `loadData`/`saveData` integration in `main.ts`.
 - **Deps:** T0.1.
 
 ### T6.2 — Settings tab UI
@@ -186,8 +202,8 @@ Ordered so each phase produces something runnable. Each task lists its **deliver
 ## Phase 7 — Bulk removal
 
 ### T7.1 — `Remove all comments in current note` with confirmation
-- **Deliverable:** Command + confirmation modal stating *"Remove N comments from this note?"* with Cancel / Remove buttons. On confirm, strip all `mrc-comment` spans, preserving inner text. Single editor transaction so Cmd/Ctrl+Z restores everything at once.
-- **Deps:** T1.2, T1.3.
+- **Deliverable:** Command + confirmation modal stating *"Remove N comments from this note?"* with Cancel / Remove buttons. If no markdown view of the file is currently open, the modal additionally shows the warning *"This file isn't open in an editor; the removal will not be undoable. Open the file first if you want to be able to revert."* (PRD §4.7). On confirm, applies the strip-all transformation through the mutation router (T3.11). The editor-mediated path uses a single transaction so one Cmd/Ctrl+Z restores everything.
+- **Deps:** T1.2, T1.3, T3.11.
 - **Notes:** AC-19.
 
 ---
@@ -195,7 +211,7 @@ Ordered so each phase produces something runnable. Each task lists its **deliver
 ## Phase 8 — Hardening & QA
 
 ### T8.1 — Acceptance-criteria pass
-- **Deliverable:** Manually walk through AC-1 through AC-26 in the dev vault. Record any deviations as fixes.
+- **Deliverable:** Manually walk through AC-1 through AC-27 in the dev vault. Record any deviations as fixes.
 - **Deps:** all preceding.
 
 ### T8.2 — Markdown-compatibility matrix
@@ -209,12 +225,19 @@ Ordered so each phase produces something runnable. Each task lists its **deliver
 - **Notes:** AC-22, AC-23.
 
 ### T8.4 — Robustness checks
-- **Deliverable:** Verify the edge cases in PRD §7: malformed span (broken closing tag), duplicate identical comments at different positions and stability across nearby edits (AC-12), file rename while panel is open, recording past 60s, Whisper 401 / 429 / 500 responses, mic permission denied, panel state when no markdown file is active (AC-14).
+- **Deliverable:** Verify the edge cases in PRD §7: malformed span (broken closing tag), duplicate identical comments at different positions and stability across nearby edits (AC-12), stale-range fallback (mutate a comment externally between render and click, confirm the action aborts with a notice — AC-27), file rename while panel is open, recording past 60s, Whisper 401 / 429 / 500 responses, mic permission denied, panel state when no markdown file is active (AC-14).
 - **Deps:** T8.3.
 
-### T8.5 — Cross-platform sanity
-- **Deliverable:** Run on macOS and Windows (Linux nice-to-have). Confirm shortcut bindings, mic capture, and `MediaRecorder` mime-type fallback.
+### T8.5 — Mutation routing + undo
+- **Deliverable:** For each of edit / delete / remove-all, verify both paths from PRD §4.7:
+  - File open in an editor → mutation lands in editor undo history; Cmd/Ctrl+Z restores. Remove-all undoes in a single step.
+  - File not open in any view → mutation persists via `vault.modify`; Cmd/Ctrl+Z does not restore. Confirmation modal for remove-all displayed the "not undoable" warning.
 - **Deps:** T8.4.
+- **Notes:** AC-16, AC-19.
+
+### T8.6 — Cross-platform sanity
+- **Deliverable:** Run on macOS and Windows (Linux nice-to-have). Confirm shortcut bindings, mic capture, and `MediaRecorder` mime-type fallback.
+- **Deps:** T8.5.
 
 ---
 
@@ -222,7 +245,7 @@ Ordered so each phase produces something runnable. Each task lists its **deliver
 
 ### T9.1 — README + screenshots
 - **Deliverable:** `README.md` with install instructions, usage GIF/screenshots, settings explanation, AI-prompt example, privacy note.
-- **Deps:** T8.5.
+- **Deps:** T8.6.
 
 ### T9.2 — Community Plugins submission
 - **Deliverable:** PR against `obsidianmd/obsidian-releases` adding the plugin entry. Tag and release `1.0.0`. Verify `versions.json` and `manifest.json` agree.

@@ -109,7 +109,7 @@ This permits commenting on text inside a single list item, single blockquote lin
 2. As a reader, I select a sentence, run the command, click the microphone, dictate "this section contradicts the intro", click stop, watch the transcript appear in the textarea, optionally edit it, save.
 3. As a reviewer, I open the side panel and see every comment in the current note. I click one; the editor scrolls to it and the highlight briefly flashes.
 4. As a reviewer, I click the edit (pencil) icon on a side-panel card; the modal reopens with the comment text pre-filled; I revise and save.
-5. As a reviewer, I click the delete (trash) icon; the span is replaced with its inner text (no confirmation prompt in v1; undo via Obsidian's standard Cmd/Ctrl+Z).
+5. As a reviewer, I click the delete (trash) icon; the span is replaced with its inner text (no confirmation prompt in v1; reversible with Cmd/Ctrl+Z when the file is open in an editor — see §4.7).
 6. As a reviewer who has finished addressing all feedback, I run *"Remove all comments in current note"*, confirm the count in the prompt, and watch the markup vanish, leaving clean prose.
 
 ---
@@ -122,7 +122,7 @@ This permits commenting on text inside a single list item, single blockquote lin
 | --- | --- |
 | `Add comment to selection` | Opens the modal for the current selection. No default hotkey — users bind in Obsidian's Hotkeys settings. |
 | `Toggle comments side panel` | Opens or focuses the side panel. |
-| `Remove all comments in current note` | Strips every `mrc-comment` span in the active file, preserving inner text. Prompts for confirmation (modal showing the count of comments about to be removed). Undoable via Cmd/Ctrl+Z. |
+| `Remove all comments in current note` | Strips every `mrc-comment` span in the active file, preserving inner text. Prompts for confirmation (modal showing the count of comments about to be removed). Reversible with Cmd/Ctrl+Z subject to the undo rules in §4.7. |
 
 ### 4.2 Comment modal
 
@@ -145,7 +145,7 @@ Edit mode: same modal, pre-filled with existing comment text. Save updates the `
 
 - Push-to-record: click mic to start, click again to stop. Stops automatically at **60 seconds**.
 - Audio is captured via `MediaRecorder` (browser MediaStream API in Electron), encoded as `webm/opus`.
-- The settings store a **base URL** (default `https://api.openai.com/v1`); the plugin always POSTs the audio blob (as `multipart/form-data`) to `${baseUrl.replace(/\/$/, '')}/audio/transcriptions`. Users who need a non-standard path must set the base URL accordingly; the plugin will not accept a full endpoint URL.
+- The settings store a **full transcription endpoint URL** (default `https://api.openai.com/v1/audio/transcriptions`); the plugin POSTs the audio blob (as `multipart/form-data`) to that URL verbatim, after stripping any trailing slash. This avoids path-mangling assumptions and works unchanged for OpenAI-compatible providers whose transcription path differs from `/audio/transcriptions`.
 - On success, the transcript is appended to the textarea (cursor at end). User can edit before saving.
 - On failure (no API key, network error, API error, no microphone permission), show an Obsidian `Notice` with the error and keep the modal open. The user can still type the comment manually.
 - Microphone button is disabled (with tooltip explaining why) if no API key is configured.
@@ -183,10 +183,10 @@ Behavior:
   - Active view is the same file in reading mode → scroll to the rendered span and flash it (no view switch).
   - The file is open in another tab → switch focus to that tab, then scroll/flash.
   - The file is not open in any tab → open it in a new tab (in live preview mode), then scroll/flash.
-- **Edit / delete buttons.** These mutate the file on disk via the vault API, so they work regardless of whether a markdown view is open. After mutation, if a view of the file is open, it refreshes automatically; if not, the change is persisted and visible next time the file is opened.
+- **Edit / delete buttons.** These work regardless of whether a markdown view is open, but the mutation path differs (see §4.7 for routing and undo implications). After mutation, if a view of the file is open it refreshes automatically; if not, the change is persisted and visible next time the file is opened.
 - **Empty / no-active-file state.** When no markdown file is the active file (e.g. the user is on a non-markdown view), the panel shows: *"Open a markdown file to view its comments."*
 - Edit icon → opens the modal pre-filled.
-- Delete icon → removes the span, preserving inner text. No confirmation. Undoable via Cmd/Ctrl+Z when a markdown editor for the file is focused.
+- Delete icon → removes the span, preserving inner text. No confirmation. Reversible per §4.7.
 - Header shows a comment count.
 - **Long content truncation:** Both the quoted-text preview and the comment body collapse to a fixed line clamp (default 3 lines each) and show a *"Show more"* affordance when the content overflows. Clicking expands the card; *"Show less"* collapses it back. State is per-card, not persisted.
 
@@ -195,6 +195,17 @@ Newly created comments cause the panel to scroll to the new card and flash it.
 ### 4.6 Post-create cursor
 
 After saving a new comment, the cursor is placed immediately **after** the newly inserted `</span>`. The side panel briefly highlights the new entry. The original selection is dropped.
+
+### 4.7 Mutation routing and undo
+
+Plugin-driven mutations (creating, editing, deleting a single comment, and the bulk `Remove all comments` command) write back to the file in one of two ways depending on whether a markdown view of the target file is currently open in any workspace leaf.
+
+1. **Editor-mediated path (preferred).** If any leaf shows the file in a markdown view (live preview or source), the mutation is applied as a single `editor.transaction` on that view's CodeMirror state. The change participates in that editor's undo history and is reversible with **Cmd/Ctrl+Z** while the editor is focused. The bulk `Remove all comments` command groups every span removal into one transaction so a single undo restores the file.
+2. **Vault-write path (fallback).** If no leaf shows the file, the mutation is applied via the vault API (`vault.modify`). The file on disk updates, but the change does **not** land in any editor undo stack — **there is no undo for these mutations in v1.** Users who need reversibility should open the file in an editor before acting from the panel.
+
+This is a deliberate v1 limitation. A future version may add a plugin-level undo stack to cover the vault-write path; for v1 the rule is: *if it matters that you can undo, have the file open*.
+
+The confirmation modal for `Remove all comments` shows a small notice when no markdown view of the file is currently open: *"This file isn't open in an editor; the removal will not be undoable. Open the file first if you want to be able to revert."*
 
 ---
 
@@ -205,7 +216,7 @@ After saving a new comment, the cursor is placed immediately **after** the newly
 | OpenAI API key | password input | empty | Stored in plugin data (plain JSON, standard Obsidian practice). Field is masked in the UI. Mic button disabled when empty. |
 | Whisper model | dropdown | `gpt-4o-mini-transcribe` | Options: `whisper-1`, `gpt-4o-transcribe`, `gpt-4o-mini-transcribe`. |
 | Language hint | text (ISO 639-1) | empty (auto-detect) | Sent as the `language` form field to the transcription API. There is no per-modal override; this is the only place users set it. |
-| API base URL | text | `https://api.openai.com/v1` | The plugin appends `/audio/transcriptions` to this value when making requests. Trailing slashes are stripped. |
+| Transcription endpoint URL | text | `https://api.openai.com/v1/audio/transcriptions` | Full URL the plugin POSTs to. No path mangling. Trailing slashes are stripped. |
 | Highlight color | color picker | `#fff3a3` | Applied via CSS variable `--mrc-highlight-color`. |
 
 **Privacy notice (rendered inline in the settings tab, near the API key field):**
@@ -238,7 +249,10 @@ The plugin's rule is: *don't break existing rendering*. Concretely:
 
 - **Malformed spans.** The parser is lenient (see §10.1). Anything it cannot parse is silently ignored: not shown in the panel, no auto-repair. User can fix manually in source mode.
 - **Empty spans.** A span with empty or whitespace-only inner text is treated as malformed and silently stripped on the next file save or panel refresh.
-- **Identical duplicate comments.** Two spans with identical inner text and identical `data-comment` at different positions are distinct entries in the panel, distinguished by position. Edit/delete operations target the position of the clicked card. If the user types text near a comment and shifts byte offsets, the panel reparses and re-binds positions on the next `modify` event, so identification by position is stable across edits.
+- **Identical duplicate comments and stale ranges.** Two spans with identical inner text and identical `data-comment` at different positions are distinct entries in the panel. Cached `from/to` ranges in rendered cards may go stale between render and click if the document changes (e.g. another tool edits the file, the user types, or another panel action mutates the file).
+  - To stay correct, every panel action (navigate / edit / delete) **reparses the file's current contents immediately before acting**, then locates the target by a stable lookup key — the tuple `(inner text, comment text, occurrence index)`, where *occurrence index* is the 0-based position among comments sharing the same `(inner text, comment text)` in document order at the time of the original render.
+  - If the reparse yields a match for the tuple, the action uses the freshly-located range.
+  - If no match is found (the comment was edited, deleted, or its inner text mutated), the action is aborted with a notice: *"This comment has changed; refreshing the panel."* and the panel re-renders from the new parse.
 - **File renamed/moved.** Panel re-binds to the new active file path; comments are stored inline so nothing breaks.
 - **User edits a span manually.** Next reparse picks up the new state. If they corrupt the span beyond what the lenient parser accepts, it disappears from the panel.
 - **Cursor inside the highlight in live preview.** Supported; the user can type, delete, and select normally. The wrapping tags are atomic and won't be partially deleted by character-level edits.
@@ -348,14 +362,14 @@ Reading a non-canonical-but-valid span and editing it through the plugin rewrite
 9. Selecting text inside inline code (between backticks) produces a notice and no edit.
 10. Commenting on text inside a single list item, single blockquote line, single table cell, and single callout body each succeed; commenting on a selection that crosses any of those boundaries is rejected.
 11. The side panel lists every well-formed comment in the active file in document order, updates when the file changes, and shows zero entries when no comments exist.
-12. After typing characters near (but outside) a comment, the comment continues to appear correctly in the panel with the same content; clicking it still scrolls to the correct span.
+12. After typing characters near (but outside) a comment, the comment continues to appear correctly in the panel with the same content; clicking it still scrolls to the correct span — verified by reparsing the file at click time, not by relying on a cached range. If a comment is mutated by another path between render and click, the action is aborted with a notice and the panel re-renders.
 13. Clicking a panel card scrolls the editor to the span and flashes the highlight, regardless of whether the file is in live preview, source, or reading mode; if the file is not open, it is opened in a new tab first.
 14. When no markdown file is active, the panel shows an empty-state message instead of stale data.
 15. The edit button reopens the modal pre-filled; saving updates the `data-comment` attribute in place without altering the inner text. A pre-existing `data-comment-id` on the span is preserved.
-16. The delete button replaces the span with its inner text and is reversible with Cmd/Ctrl+Z.
+16. The delete button replaces the span with its inner text. When a markdown view of the file is open, the deletion is reversible with Cmd/Ctrl+Z in that view. When no view of the file is open, the deletion is persisted via `vault.modify` and is not reversible via editor undo (per §4.7).
 17. With an API key configured, clicking the mic, speaking, and clicking stop populates the textarea with a transcript. Without a key, the mic button is disabled with a tooltip.
 18. Recording auto-stops at 60s.
-19. The `Remove all comments in current note` command shows a confirmation modal stating how many comments will be removed; on confirm, strips every `mrc-comment` span in the active file; the action is undoable.
+19. The `Remove all comments in current note` command shows a confirmation modal stating how many comments will be removed. When a markdown view of the file is open, the confirmation submits as a single editor transaction and one Cmd/Ctrl+Z restores every span. When no view is open, the confirmation modal additionally warns that the removal will not be undoable, and the removal is persisted via `vault.modify` without an editor undo entry (per §4.7).
 20. In reading mode and live preview, comments are visibly highlighted; in source mode, the raw HTML is visible.
 21. In reading mode, rendered comment spans carry `role="note"` so screen readers announce them.
 22. In live preview, the cursor can be placed inside the highlighted text and the user can type, delete, and select normally; deleting the entire inner text causes the empty span to be stripped silently on the next save/refresh.
@@ -363,6 +377,7 @@ Reading a non-canonical-but-valid span and editing it through the plugin rewrite
 24. Highlight color is configurable in settings and applied immediately.
 25. The settings tab displays the privacy notice from §5 above the Whisper-related fields.
 26. In the side panel, comments whose quoted text or comment body exceeds the line clamp show a *"Show more"* control that expands the card; collapsing returns it to the clamped state.
+27. If a panel card is clicked (navigate/edit/delete) after the underlying comment was changed or removed by another path since the card was rendered, the action is aborted with a notice and the panel re-renders from a fresh parse — no operation is applied to the wrong span.
 
 ---
 
