@@ -11,7 +11,7 @@
 		"test:watch": "vitest"
 	},
 	"keywords": [],
-	"author": "dkrupenya",
+	"author": "Dmitry Krupenya",
 	"license": "MIT",
 	"devDependencies": {
 		"@types/node": "^20.11.0",

@@ -1,7 +1,10 @@
 node_modules/
-main.js
 *.log
 .DS_Store
 .idea/
 .vscode/
 dist/
+
+# build results
+/main.js
+/data.json
